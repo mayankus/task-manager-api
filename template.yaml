@@ -1,0 +1,281 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Task Manager API
+
+Globals:
+  Function:
+    Timeout: 30
+    MemorySize: 512
+    Runtime: java21
+    Architectures:
+      - arm64
+    Environment:
+      Variables:
+        TABLE_NAME: !Ref TaskManagerTable
+        DYNAMODB_ENDPOINT: ""
+        USER_POOL_ID: ""
+        USER_POOL_CLIENT_ID: ""
+        LOCAL_USER_ID: ""          # ← ADD THIS
+
+Resources:
+
+  # ─────────────────────────────────────────────────────────────
+  # COGNITO USER POOL
+  # ─────────────────────────────────────────────────────────────
+
+  # CONCEPT: Cognito User Pool
+  # A managed user directory — stores usernames, passwords,
+  # handles signup, login, password reset, email verification.
+  # You never store passwords yourself — Cognito handles it.
+  # Free tier: 50,000 MAU (Monthly Active Users) forever.
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: task-manager-users
+
+      # Users sign in with email
+      UsernameAttributes:
+        - email
+
+      # Auto-verify email addresses
+      AutoVerifiedAttributes:
+        - email
+
+      # Password policy
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireUppercase: true
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireSymbols: false
+
+      # What info we store per user
+      Schema:
+        - Name: email
+          AttributeDataType: String
+          Required: true
+          Mutable: true
+        - Name: name
+          AttributeDataType: String
+          Required: true
+          Mutable: true
+
+  # CONCEPT: User Pool Client
+  # An "app" that is allowed to talk to your User Pool.
+  # Each client gets a clientId — used during login.
+  # You can have multiple clients (web app, mobile app etc)
+  # each with different permissions.
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: task-manager-web-client
+      UserPoolId: !Ref UserPool
+
+      # No client secret — public client (browser/mobile)
+      GenerateSecret: false
+
+      # Which OAuth flows are allowed
+      ExplicitAuthFlows:
+        - ALLOW_USER_PASSWORD_AUTH   # email + password login
+        - ALLOW_REFRESH_TOKEN_AUTH   # refresh expired tokens
+
+      # Token expiry times
+      AccessTokenValidity: 1      # hours
+      IdTokenValidity: 1          # hours
+      RefreshTokenValidity: 30    # days
+
+  # ─────────────────────────────────────────────────────────────
+  # API GATEWAY — HTTP API
+  # ─────────────────────────────────────────────────────────────
+  TaskManagerApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: prod
+
+      # CONCEPT: JWT Authorizer
+      # API Gateway validates every incoming JWT token.
+      # If token is invalid/expired → 401, Lambda never called.
+      # If token is valid → Lambda called with claims in context.
+      # Your Lambda never sees the raw token — only verified claims.
+      Auth:
+        DefaultAuthorizer: CognitoAuthorizer
+        Authorizers:
+          CognitoAuthorizer:
+            IdentitySource: $request.header.Authorization
+            JwtConfiguration:
+              issuer: !Sub
+                - "https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPoolId}"
+                - UserPoolId: !Ref UserPool
+              audience:
+                - !Ref UserPoolClient
+
+      # CORS configuration — allows browser frontends to call the API
+      CorsConfiguration:
+        AllowOrigins:
+          - "*"
+        AllowHeaders:
+          - Content-Type
+          - Authorization
+        AllowMethods:
+          - GET
+          - POST
+          - PATCH
+          - DELETE
+          - OPTIONS
+
+  # ─────────────────────────────────────────────────────────────
+  # DYNAMODB TABLE — Single Table Design
+  # ─────────────────────────────────────────────────────────────
+  TaskManagerTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: task-manager
+      BillingMode: PAY_PER_REQUEST
+
+      # Only declare attributes used in keys/indexes
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+        - AttributeName: assigneeId
+          AttributeType: S
+        - AttributeName: dueDate
+          AttributeType: S
+        - AttributeName: boardId
+          AttributeType: S
+        - AttributeName: status
+          AttributeType: S
+
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE    # RANGE = Sort Key
+
+      GlobalSecondaryIndexes:
+        # GSI1: Find all tasks assigned to a user, sorted by due date
+        - IndexName: AssigneeIndex
+          KeySchema:
+            - AttributeName: assigneeId
+              KeyType: HASH
+            - AttributeName: dueDate
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+        # GSI2: Find tasks in a board filtered by status
+        - IndexName: BoardStatusIndex
+          KeySchema:
+            - AttributeName: boardId
+              KeyType: HASH
+            - AttributeName: status
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  # ─────────────────────────────────────────────────────────────
+  # LAMBDA FUNCTIONS
+  # ─────────────────────────────────────────────────────────────
+
+  CreateBoardFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: task-manager-create-board
+      CodeUri: TaskFunction
+      Handler: com.taskmanager.handler.CreateBoardHandler::handleRequest
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref TaskManagerTable
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref TaskManagerApi
+            Path: /boards
+            Method: POST
+
+  GetBoardsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: task-manager-get-boards
+      CodeUri: TaskFunction
+      Handler: com.taskmanager.handler.GetBoardTasksHandler::handleRequest
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref TaskManagerTable
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref TaskManagerApi
+            Path: /boards
+            Method: GET
+
+  CreateTaskFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: task-manager-create-task
+      CodeUri: TaskFunction
+      Handler: com.taskmanager.handler.CreateTaskHandler::handleRequest
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref TaskManagerTable
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref TaskManagerApi
+            Path: /boards/{boardId}/tasks
+            Method: POST
+
+  GetBoardTasksFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: task-manager-get-board-tasks
+      CodeUri: TaskFunction
+      Handler: com.taskmanager.handler.GetBoardTasksHandler::handleRequest
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref TaskManagerTable
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref TaskManagerApi
+            Path: /boards/{boardId}/tasks
+            Method: GET
+
+  UpdateTaskStatusFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: task-manager-update-status
+      CodeUri: TaskFunction
+      Handler: com.taskmanager.handler.UpdateTaskStatusHandler::handleRequest
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref TaskManagerTable
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref TaskManagerApi
+            Path: /boards/{boardId}/tasks/{taskId}/status
+            Method: PATCH
+
+# ─────────────────────────────────────────────────────────────
+# OUTPUTS — printed after deployment
+# ─────────────────────────────────────────────────────────────
+Outputs:
+  ApiEndpoint:
+    Description: "HTTP API endpoint"
+    Value: !Sub "https://${TaskManagerApi}.execute-api.${AWS::Region}.amazonaws.com/prod"
+
+  UserPoolId:
+    Description: "Cognito User Pool ID"
+    Value: !Ref UserPool
+
+  UserPoolClientId:
+    Description: "Cognito User Pool Client ID"
+    Value: !Ref UserPoolClient

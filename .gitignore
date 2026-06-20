@@ -1,0 +1,8 @@
+env.json
+samconfig.toml
+target/
+.aws-sam/
+*.class
+.idea/
+*.iml
+.DS_Store
