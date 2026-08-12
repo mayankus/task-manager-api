@@ -2,6 +2,7 @@ package com.taskmanager.repository;
 
 
 import com.taskmanager.model.*;
+import com.taskmanager.util.EntityPrefix;
 import software.amazon.awssdk.enhanced.dynamodb.*;
 import software.amazon.awssdk.enhanced.dynamodb.model.QueryConditional;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
@@ -110,8 +111,8 @@ public class TaskRepository {
     public List<BoardItem> getBoardsByUser(String userId) {
         QueryConditional queryConditional = QueryConditional
                 .sortBeginsWith(Key.builder()
-                        .partitionValue("USER#" + userId)
-                        .sortValue("BOARD#")
+                        .partitionValue(EntityPrefix.user(userId))
+                        .sortValue(EntityPrefix.BOARD)
                         .build());
         return boardTable.query(queryConditional)
                 .stream()
@@ -138,8 +139,8 @@ public class TaskRepository {
     public List<TaskItem> getTasksByBoard(String boardId) {
         QueryConditional queryConditional = QueryConditional
                 .sortBeginsWith(Key.builder()
-                        .partitionValue("BOARD#" + boardId)
-                        .sortValue("TASK#")
+                        .partitionValue(EntityPrefix.board(boardId))
+                        .sortValue(EntityPrefix.TASK)
                         .build());
         return taskTable.query(queryConditional)
                 .stream()
@@ -198,8 +199,8 @@ public class TaskRepository {
      */
     public void updateTaskStatus(String boardId, String taskId, TaskStatus newStatus) {
         TaskItem task = new TaskItem();
-        task.setPk("BOARD#" + boardId);
-        task.setSk("TASK#" + taskId);
+        task.setPk(EntityPrefix.board(boardId));
+        task.setSk(EntityPrefix.task(taskId));
         task.setStatus(newStatus);
 
         taskTable.updateItem(r -> r.item(task).ignoreNulls(true));
@@ -232,8 +233,8 @@ public class TaskRepository {
      */
     public Optional<MemberItem> getMembership(String boardId, String userId) {
         Key key = Key.builder()
-                .partitionValue("BOARD#" + boardId)
-                .sortValue("MEMBER#" + userId)
+                .partitionValue(EntityPrefix.board(boardId))
+                .sortValue(EntityPrefix.member(userId))
                 .build();
 
         return Optional.ofNullable(memberTable.getItem(key));
@@ -306,8 +307,8 @@ public class TaskRepository {
      */
     public Optional<TaskItem> getTask(String boardId, String taskId) {
         Key key = Key.builder()
-                .partitionValue("BOARD#" + boardId)
-                .sortValue("TASK#" + taskId)
+                .partitionValue(EntityPrefix.board(boardId))
+                .sortValue(EntityPrefix.task(taskId))
                 .build();
 
         return Optional.ofNullable(taskTable.getItem(key));

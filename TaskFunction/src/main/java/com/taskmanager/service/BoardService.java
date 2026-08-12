@@ -5,6 +5,7 @@ import com.taskmanager.model.MemberItem;
 import com.taskmanager.model.MemberRole;
 import com.taskmanager.model.Visibility;
 import com.taskmanager.repository.TaskRepository;
+import com.taskmanager.util.EntityPrefix;
 
 import java.time.Instant;
 import java.util.List;
@@ -46,8 +47,8 @@ public class BoardService {
 
         // Build the board item
         BoardItem board = new BoardItem();
-        board.setPk("USER#" + userId);
-        board.setSk("BOARD#" + boardId);
+        board.setPk(EntityPrefix.user(userId));
+        board.setSk(EntityPrefix.board(boardId));
         board.setEntityType("BOARD");
         board.setBoardId(boardId);
         board.setBoardName(boardName.trim());
@@ -59,8 +60,8 @@ public class BoardService {
 
         // Build the owner membership item
         MemberItem ownerMembership = new MemberItem();
-        ownerMembership.setPk("BOARD#" + boardId);
-        ownerMembership.setSk("MEMBER#" + userId);
+        ownerMembership.setPk(EntityPrefix.board(boardId));
+        ownerMembership.setSk(EntityPrefix.member(userId));
         ownerMembership.setEntityType("MEMBER");
         ownerMembership.setBoardId(boardId);
         ownerMembership.setUserId(userId);

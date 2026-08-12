@@ -2,6 +2,7 @@ package com.taskmanager.service;
 
 import com.taskmanager.model.*;
 import com.taskmanager.repository.TaskRepository;
+import com.taskmanager.util.EntityPrefix;
 
 import java.time.Instant;
 import java.util.List;
@@ -34,8 +35,8 @@ public class TaskService {
         String now = Instant.now().toString();
 
         TaskItem task = new TaskItem();
-        task.setPk("BOARD#" + boardId);
-        task.setSk("TASK#" + taskId);
+        task.setPk(EntityPrefix.board(boardId));
+        task.setSk(EntityPrefix.task(taskId));
         task.setEntityType("TASK");
         task.setTaskId(taskId);
         task.setBoardId(boardId);
